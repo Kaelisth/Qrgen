@@ -7,16 +7,19 @@ Compile:  pyinstaller --onefile --windowed --name QRGen qrgen_app.py
 
 import tkinter as tk
 from tkinter import ttk, colorchooser, messagebox, filedialog
-import io, sys, os
+import sys, os
 
 try:
     import qrcode
-    from PIL import Image, ImageTk, ImageDraw
+    from PIL import Image, ImageTk
 except ImportError:
-    import subprocess
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "qrcode[pil]", "pillow"])
-    import qrcode
-    from PIL import Image, ImageTk, ImageDraw
+    _root = tk.Tk()
+    _root.withdraw()
+    messagebox.showerror(
+        "QRGen",
+        "Install the libraries this app imports:\n\npip install \"qrcode[pil]\" pillow",
+    )
+    raise SystemExit(1)
 
 # ─── Translations ────────────────────────────────────────────────────────────
 I18N = {
@@ -36,6 +39,9 @@ I18N = {
         "msg_empty": "请输入内容！",
         "msg_saved": "已保存至：",
         "msg_no_qr": "请先生成二维码！",
+        "msg_fail": "这段内容放不进当前纠错等级。缩短文字，或换成更低的等级。",
+        "msg_contrast": "前景色和背景色太接近，扫码可能失败。",
+        "msg_copy_fail": "没能把图片放进剪贴板。可以改用保存。",
         "save_dialog": "保存二维码",
         "lang_label": "语言 / Language",
         "ec_L": "L — 低 (7%)",
@@ -59,6 +65,9 @@ I18N = {
         "msg_empty": "Please enter some content!",
         "msg_saved": "Saved to: ",
         "msg_no_qr": "Generate a QR code first!",
+        "msg_fail": "That text does not fit this error-correction level. Shorten it, or pick a lower level.",
+        "msg_contrast": "Foreground and background are too close. A scanner may fail.",
+        "msg_copy_fail": "Could not put the image on the clipboard. Save the file instead.",
         "save_dialog": "Save QR Code",
         "lang_label": "Language",
         "ec_L": "L — Low (7%)",
@@ -82,6 +91,9 @@ I18N = {
         "msg_empty": "コンテンツを入力してください！",
         "msg_saved": "保存先：",
         "msg_no_qr": "先にQRコードを生成してください！",
+        "msg_fail": "この誤り訂正では入りきりません。短くするか、レベルを下げてください。",
+        "msg_contrast": "前景色と背景色が近すぎます。",
+        "msg_copy_fail": "画像をクリップボードに置けませんでした。保存を使ってください。",
         "save_dialog": "QRコードを保存",
         "lang_label": "言語",
         "ec_L": "L — 低 (7%)",
@@ -105,6 +117,9 @@ I18N = {
         "msg_empty": "내용을 입력해 주세요!",
         "msg_saved": "저장 위치: ",
         "msg_no_qr": "먼저 QR 코드를 생성하세요!",
+        "msg_fail": "이 오류 정정 수준에는 너무 깁니다. 줄이거나 수준을 낮추세요.",
+        "msg_contrast": "전경색과 배경색이 너무 비슷합니다.",
+        "msg_copy_fail": "이미지를 클립보드에 넣지 못했습니다. 저장을 사용하세요.",
         "save_dialog": "QR 코드 저장",
         "lang_label": "언어",
         "ec_L": "L — 낮음 (7%)",
@@ -128,6 +143,9 @@ I18N = {
         "msg_empty": "¡Por favor ingresa contenido!",
         "msg_saved": "Guardado en: ",
         "msg_no_qr": "¡Genera un código QR primero!",
+        "msg_fail": "Ese texto no cabe en este nivel. Acórtalo o baja el nivel.",
+        "msg_contrast": "El primer plano y el fondo se parecen demasiado.",
+        "msg_copy_fail": "No se pudo copiar la imagen. Guárdala en un archivo.",
         "save_dialog": "Guardar código QR",
         "lang_label": "Idioma",
         "ec_L": "L — Bajo (7%)",
@@ -151,6 +169,9 @@ I18N = {
         "msg_empty": "Veuillez saisir du contenu !",
         "msg_saved": "Enregistré dans : ",
         "msg_no_qr": "Générez d'abord un QR code !",
+        "msg_fail": "Ce texte ne tient pas dans ce niveau. Raccourcissez-le, ou baissez le niveau.",
+        "msg_contrast": "Le premier plan et le fond sont trop proches.",
+        "msg_copy_fail": "Impossible de copier l'image. Enregistrez le fichier.",
         "save_dialog": "Enregistrer le QR Code",
         "lang_label": "Langue",
         "ec_L": "L — Faible (7%)",
@@ -187,7 +208,9 @@ class QRGenApp(tk.Tk):
         self.lang = "zh"
         self.fg_color = "#000000"
         self.bg_color = "#ffffff"
+        self.ec_code = "M"
         self.qr_image = None
+        self.qr_code = None
         self.photo = None
         self._build_ui()
         self.apply_lang()
@@ -475,12 +498,9 @@ class QRGenApp(tk.Tk):
         self.preview_lbl.config(text=t["preview_label"])
         self.chars_lbl_prefix.config(text=t["chars"] + ":")
         self.lang_label_w.config(text=t["lang_label"])
-        # Update EC dropdown values
         ec_vals = [t["ec_L"], t["ec_M"], t["ec_Q"], t["ec_H"]]
-        cur_ec = self.ec_var.get()
         self.ec_combo.config(values=ec_vals)
-        idx = {"L":0,"M":1,"Q":2,"H":3}.get(cur_ec,1)
-        self.ec_combo.current(idx)
+        self.ec_combo.current("LMQH".index(self.ec_code))
         # Highlight active lang btn
         for code, btn in self.lang_buttons.items():
             if code == self.lang:
@@ -516,23 +536,28 @@ class QRGenApp(tk.Tk):
         size_str = self.size_var.get().split("×")[0]
         size = int(size_str)
 
-        ec_display = self.ec_var.get()
-        ec_key = ec_display[0] if ec_display else "M"
-        ec = EC_MAP.get(ec_key, qrcode.constants.ERROR_CORRECT_M)
+        idx = self.ec_combo.current()
+        self.ec_code = "LMQH"[idx if idx >= 0 else 1]
+        ec = EC_MAP.get(self.ec_code, qrcode.constants.ERROR_CORRECT_M)
 
-        qr = qrcode.QRCode(
-            version=None,
-            error_correction=ec,
-            box_size=max(4, size//50),
-            border=4,
-        )
-        qr.add_data(txt)
-        qr.make(fit=True)
+        qr = qrcode.QRCode(version=None, error_correction=ec, border=4)
+        try:
+            qr.add_data(txt)
+            qr.make(fit=True)
+        except Exception:
+            messagebox.showerror("QRGen", t["msg_fail"])
+            return
+        modules = qr.modules_count + qr.border * 2
+        qr.box_size = max(1, round(size / modules))
+        self.qr_code = qr
         self.qr_image = qr.make_image(
             fill_color=self.fg_color,
             back_color=self.bg_color
         ).convert("RGB")
-        self.qr_image = self.qr_image.resize((size, size), Image.LANCZOS)
+        if self.qr_image.size != (size, size):
+            self.qr_image = self.qr_image.resize((size, size), Image.NEAREST)
+        if abs(self._luma(self.fg_color) - self._luma(self.bg_color)) < 40:
+            messagebox.showwarning("QRGen", t["msg_contrast"])
 
         # Display
         disp_size = min(240, size)
@@ -551,40 +576,99 @@ class QRGenApp(tk.Tk):
             messagebox.showwarning("QRGen", t["msg_no_qr"]); return
         path = filedialog.asksaveasfilename(
             defaultextension=".png",
-            filetypes=[("PNG Image","*.png"),("JPEG Image","*.jpg"),("All files","*.*")],
+            filetypes=[("PNG Image","*.png"),("SVG","*.svg"),("JPEG Image","*.jpg"),("All files","*.*")],
             title=t["save_dialog"],
             initialfile="qrcode.png"
         )
         if path:
-            self.qr_image.save(path)
+            if path.lower().endswith(".svg") and self.qr_code is not None:
+                self._save_svg(path)
+            else:
+                self.qr_image.save(path)
             messagebox.showinfo("QRGen", t["msg_saved"] + os.path.basename(path))
+
+    def _luma(self, hex_color):
+        h = hex_color.lstrip("#")
+        if len(h) != 6:
+            return 0
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+    def _save_svg(self, path):
+        matrix = self.qr_code.get_matrix()
+        border = self.qr_code.border
+        n = len(matrix) + border * 2
+        size = self.qr_image.size[0]
+        box = max(1, round(size / n))
+        parts = [
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="{n * box}" height="{n * box}" shape-rendering="crispEdges">',
+            f'<rect width="100%" height="100%" fill="{self.bg_color}"/>',
+        ]
+        for y, row in enumerate(matrix):
+            x = 0
+            while x < len(row):
+                if not row[x]:
+                    x += 1
+                    continue
+                x2 = x + 1
+                while x2 < len(row) and row[x2]:
+                    x2 += 1
+                parts.append(
+                    f'<rect x="{(x + border) * box}" y="{(y + border) * box}" width="{(x2 - x) * box}" height="{box}" fill="{self.fg_color}"/>'
+                )
+                x = x2
+        parts.append("</svg>")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join(parts))
 
     def copy_qr(self):
         t = I18N[self.lang]
         if self.qr_image is None:
             messagebox.showwarning("QRGen", t["msg_no_qr"]); return
+        tmp_name = None
         try:
             import subprocess, tempfile
             tmp = tempfile.NamedTemporaryFile(suffix=".png", delete=False)
-            self.qr_image.save(tmp.name)
+            tmp_name = tmp.name
+            self.qr_image.save(tmp_name)
             tmp.close()
             if sys.platform == "darwin":
-                subprocess.run(["osascript","-e",
-                    f'set the clipboard to (read (POSIX file "{tmp.name}") as JPEG picture)'])
+                subprocess.run(
+                    ["osascript", "-e", f'set the clipboard to (read (POSIX file "{tmp_name}") as «class PNGf»)'],
+                    check=True,
+                )
             elif sys.platform == "win32":
                 import win32clipboard, win32con
                 from io import BytesIO
                 buf = BytesIO()
-                self.qr_image.save(buf, "BMP")
+                self.qr_image.convert("RGB").save(buf, "BMP")
                 data = buf.getvalue()[14:]
                 win32clipboard.OpenClipboard()
-                win32clipboard.EmptyClipboard()
-                win32clipboard.SetClipboardData(win32con.CF_DIB, data)
-                win32clipboard.CloseClipboard()
+                try:
+                    win32clipboard.EmptyClipboard()
+                    win32clipboard.SetClipboardData(win32con.CF_DIB, data)
+                finally:
+                    win32clipboard.CloseClipboard()
             else:
-                subprocess.run(["xclip","-selection","clipboard","-t","image/png",tmp.name])
+                copied = False
+                for cmd in (["wl-copy", "--type", "image/png"], ["xclip", "-selection", "clipboard", "-t", "image/png"]):
+                    try:
+                        with open(tmp_name, "rb") as fh:
+                            subprocess.run(cmd, stdin=fh, check=True)
+                        copied = True
+                        break
+                    except Exception:
+                        continue
+                if not copied:
+                    raise RuntimeError("clipboard")
         except Exception:
-            self.save_qr()
+            messagebox.showinfo("QRGen", t["msg_copy_fail"])
+        finally:
+            if tmp_name and os.path.exists(tmp_name):
+                try:
+                    os.remove(tmp_name)
+                except Exception:
+                    pass
 
 
 if __name__ == "__main__":
