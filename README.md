@@ -26,7 +26,7 @@
 
 Simply double-click **`QRGen.html`** in your browser.
 
-> Works in Chrome, Edge, Firefox, Safari. Requires internet only for Google Fonts (optional). QR generation is fully offline.
+> Works in Chrome, Edge, Firefox, Safari. Open `QRGen.html` next to `qrcode.js`. Generation does not use a network.
 
 **Features:**
 - Paste any text or URL → click Generate
@@ -137,7 +137,7 @@ No text, URLs, or images are ever sent to any server.
 
 ## 🛠 Tech Stack
 
-- **HTML version**: Vanilla JS + [qrcode.js](https://github.com/davidshimjs/qrcodejs) + Google Fonts
+- **HTML version**: Vanilla JS + vendored [qrcode.js](https://github.com/davidshimjs/qrcodejs) (MIT). System fonts, no CDN.
 - **Desktop version**: Python 3 + tkinter + [qrcode](https://github.com/lincolnloop/python-qrcode) + Pillow
 
 ---
